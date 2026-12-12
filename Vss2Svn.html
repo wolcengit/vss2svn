@@ -58,8 +58,10 @@ generation.</li>
 
 </ul>
 
-<p>All components are written in C# using the Microsoft <a href="http://msdn.microsoft.com/en-us/netframework/default.aspx">.NET
-Framework 3.5</a>.</p>
+<p>All components are written in C# targeting .NET 8. The Vss2Svn GUI uses Windows Forms
+and targets <code>net8.0-windows</code>; the libraries and console tools target <code>net8.0</code>.
+Published executables are self-contained <code>win-x64</code> single-file builds, so no separate
+.NET runtime installation is required.</p>
 
 <h2>How is it licensed?</h2>
 

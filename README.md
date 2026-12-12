@@ -8,7 +8,7 @@ The Vss2Svn project contains several components:
   * **VssPhysicalLib** is a set of low-level classes for reading the various data files that make up a VSS database.
   * **HashLib** is a generic stateless hashing API that currently provides 16- and 32-bit [CRC](http://en.wikipedia.org/wiki/Cyclic_redundancy_check) generation.
 
-All components are written in C# using the Microsoft [.NET Framework 3.5](http://msdn.microsoft.com/en-us/netframework/default.aspx).
+All components are written in C# targeting .NET 8. The Vss2Svn GUI uses Windows Forms and targets `net8.0-windows`; the libraries and console tools target `net8.0`. Published executables are self-contained `win-x64` single-file builds, so no separate .NET runtime installation is required.
 
 ## How is it licensed? ##
 
@@ -73,6 +73,12 @@ The following links may be useful to anyone migrating from VSS and/or to SVN. If
   * Alexander Gavrilov's [git-vss](http://github.com/angavrilov/git-vss/) ("incremental exchange of simple changes between SVN and VSS")
 
 ## Release Notes ##
+
+**1.0.12 (12 Dec 2026)**
+
+  * Migrated from .NET Framework 3.5 to .NET 8.
+  * Published as self-contained `win-x64` single-file executables; no separate .NET runtime download is required.
+  * Replaced SharpSvn with the Subversion command-line client, so `svn.exe` must be available on PATH.
 
 **1.0.11 (4 Jan 2016)**
 

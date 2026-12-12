@@ -33,6 +33,7 @@ namespace Hpdi.VssDump
 
         static void Main(string[] args)
         {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             Console.OutputEncoding = Encoding.Default;
 
             var invalidArg = false;

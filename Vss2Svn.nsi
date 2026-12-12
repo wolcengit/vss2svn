@@ -57,13 +57,7 @@ ShowUnInstDetails show
 
 Function .onInit
   !insertmacro MULTIUSER_INIT
-  ClearErrors
-  ReadRegStr $1 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5" "InstallPath"
-  IfErrors 0 continue
-  MessageBox MB_YESNO|MB_ICONQUESTION \
-    "Microsoft .NET Framework 3.5 is required but not detected. Continue installation?" IDYES continue
-  Abort
-continue:
+  ; Vss2Svn is published self-contained. No .NET runtime installation is required.
 FunctionEnd
 
 Section "Program" SEC01
@@ -72,11 +66,8 @@ Section "Program" SEC01
   CreateDirectory "$SMPROGRAMS\Vss2Svn"
   CreateShortCut "$SMPROGRAMS\Vss2Svn\Vss2Svn.lnk" "$INSTDIR\Vss2Svn.exe"
   CreateShortCut "$DESKTOP\Vss2Svn.lnk" "$INSTDIR\Vss2Svn.exe"
-  File "Vss2Svn\bin\Release\Vss2Svn.exe"
-  File "Vss2Svn\bin\Release\Vss2Svn.exe.config"
-  File "Vss2Svn\bin\Release\Hpdi.VssLogicalLib.dll"
-  File "Vss2Svn\bin\Release\Hpdi.VssPhysicalLib.dll"
-  File "Vss2Svn\bin\Release\Hpdi.HashLib.dll"
+  File "artifacts\publish\win-x64\Vss2Svn\Vss2Svn.exe"
+  File "artifacts\publish\win-x64\Vss2Svn\Vss2Svn.dll.config"
 SectionEnd
 
 Section "Docs" SEC02
@@ -124,10 +115,7 @@ Section Uninstall
   Delete "$INSTDIR\Vss2Svn.html"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\LICENSE.html"
-  Delete "$INSTDIR\Hpdi.HashLib.dll"
-  Delete "$INSTDIR\Hpdi.VssPhysicalLib.dll"
-  Delete "$INSTDIR\Hpdi.VssLogicalLib.dll"
-  Delete "$INSTDIR\Vss2Svn.exe.config"
+  Delete "$INSTDIR\Vss2Svn.dll.config"
   Delete "$INSTDIR\Vss2Svn.exe"
 
   Delete "$SMPROGRAMS\Vss2Svn\Uninstall.lnk"

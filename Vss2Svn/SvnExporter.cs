@@ -1,6 +1,4 @@
 ﻿using Hpdi.VssLogicalLib;
-using SharpSvn;
-using SharpSvn.UI;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -80,7 +78,6 @@ namespace Hpdi.Vss2Svn
                 var svn = new SvnWrapper(workingCopyPath, useSvnStandardDirStructure, logger, parentWindow);
                 svn.CommitEncoding = commitEncoding;
 
-                /*
                 while (!svn.FindExecutable())
                 {
                     var button = MessageBox.Show("Svn not found in PATH. " +
@@ -93,7 +90,7 @@ namespace Hpdi.Vss2Svn
                         return;
                     }
                 }
-                
+
 
                 if (!RetryCancel(delegate { svn.Init(); }))
                 {
@@ -108,7 +105,6 @@ namespace Hpdi.Vss2Svn
                         svn.SetConfig("i18n.commitencoding", commitEncoding.WebName);
                     });
                 }
-                */
 
                 var pathMapper = new VssPathMapper();
 

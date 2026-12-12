@@ -1,23 +1,21 @@
-﻿using SharpSvn;
-using SharpSvn.UI;
-using System;
+﻿using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace Hpdi.Vss2Svn
 {
     class SvnWrapper
     {
-        private readonly string trunkDirectory = "trunk";
-        private readonly string tagsDirectory = "tags";
-        private readonly string vssLabelDirectory = "vsslabels";
+        private const string TrunkDirectory = "trunk";
+        private const string TagsDirectory = "tags";
+        private const string VssLabelDirectory = "vsslabels";
 
         private readonly string workingCopyPath;
         private readonly string trunkPath;
@@ -29,7 +27,6 @@ namespace Hpdi.Vss2Svn
         private string svnInitialArguments = null;
         private bool shellQuoting = false;
         private Encoding commitEncoding = Encoding.UTF8;
-        private readonly IWin32Window parentWindow;
         private readonly bool useSvnStandardDirStructure;
 
         public TimeSpan ElapsedTime
@@ -69,157 +66,317 @@ namespace Hpdi.Vss2Svn
         public SvnWrapper(string workingCopyPath, bool useSvnStandardDirStructure, Logger logger, IWin32Window parentWindow)
         {
             this.workingCopyPath = workingCopyPath;
-            this.trunkPath = Path.Combine(workingCopyPath, trunkDirectory);
-            this.tagPath = Path.Combine(workingCopyPath, tagsDirectory);
-            this.labelPath = Path.Combine(workingCopyPath, vssLabelDirectory);
+            this.trunkPath = Path.Combine(workingCopyPath, TrunkDirectory);
+            this.tagPath = Path.Combine(workingCopyPath, TagsDirectory);
+            this.labelPath = Path.Combine(workingCopyPath, VssLabelDirectory);
             this.useSvnStandardDirStructure = useSvnStandardDirStructure;
             this.logger = logger;
-            this.parentWindow = parentWindow;
+            _ = parentWindow;
         }
 
         public bool FindExecutable()
         {
-            /*
-            string foundPath;
-            if (FindInPathVar("svn.exe", out foundPath))
+            if (!FindSvnExecutable(out svnExecutable, out svnInitialArguments))
             {
-                svnExecutable = foundPath;
-                svnInitialArguments = null;
-                shellQuoting = false;
-                return true;
+                return false;
             }
-            if (FindInPathVar("svn.cmd", out foundPath))
-            {
-                svnExecutable = "cmd.exe";
-                svnInitialArguments = "/c svn";
-                shellQuoting = true;
-                return true;
-            }
-            return false;
-            */
+            shellQuoting = svnInitialArguments != null;
             return true;
         }
 
         public void Init()
         {
-            //SvnExec("init");
         }
 
         public void SetConfig(string name, string value)
         {
-            //SvnExec("config " + name + " " + Quote(value));
         }
 
         public bool Add(string path)
         {
-            /*
-            var startInfo = GetStartInfo("add -- " + Quote(path));
-
-            // add fails if there are no files (directories don't count)
+            var startInfo = GetStartInfo("add --force --depth infinity -- " + Quote(path, shellQuoting));
             return ExecuteUnless(startInfo, "did not match any files");
-            */
-
-            using (var client = new SvnClient())
-            {
-                SvnUI.Bind(client, parentWindow);
-                return client.Add(path, new SvnAddArgs { AddParents = false, Depth = SvnDepth.Infinity, Force = true });
-            }
-
-            return false;
-
         }
 
         public bool Add(IEnumerable<string> paths)
         {
-
             if (CollectionUtil.IsEmpty(paths))
             {
                 return false;
             }
-            /*
-            var args = new StringBuilder("add -- ");
-            CollectionUtil.Join(args, " ", CollectionUtil.Transform<string, string>(paths, Quote));
-            var startInfo = GetStartInfo(args.ToString());
-
-            // add fails if there are no files (directories don't count)
-            return ExecuteUnless(startInfo, "did not match any files");
-            */
             return paths
-                .Select(path => Add(path))
-                .Aggregate(true, (state, val) => state &= val);
-
+                .Select(Add)
+                .Aggregate(true, (state, val) => state & val);
         }
 
-        /*
-         * This adds, modifies, and removes index entries to match the working tree.
-         */
         public bool AddAll()
         {
-            /*
-            var startInfo = GetStartInfo("add -A");
-
-            // add fails if there are no files (directories don't count)
-            return ExecuteUnless(startInfo, "did not match any files");
-            */
-            var overallStatus = true;
-
-            using (var client = new SvnClient())
+            var startInfo = GetStartInfo("status --depth infinity -- " + Quote(workingCopyPath, shellQuoting));
+            string stdout, stderr;
+            if (Execute(startInfo, out stdout, out stderr) != 0)
             {
-                SvnUI.Bind(client, parentWindow);
-
-                var statusList = (Collection<SvnStatusEventArgs>)null;
-                var svnStatusArgs = new SvnStatusArgs { Depth = SvnDepth.Infinity, IgnoreExternals = false, KeepDepth = false, RetrieveIgnoredEntries = false };
-
-                if (client.GetStatus(useSvnStandardDirStructure ? trunkPath : workingCopyPath, svnStatusArgs, out statusList))
-                {
-                    overallStatus = statusList.Select(svnStatusEventArg =>
-                    {
-                        switch (svnStatusEventArg.LocalNodeStatus)
-                        {
-                            case SvnStatus.Missing:
-                                logger.WriteLine("Commit: Deleting file {0} due to status = {1}", svnStatusEventArg.FullPath, svnStatusEventArg.LocalNodeStatus);
-                                return client.Delete(svnStatusEventArg.FullPath, new SvnDeleteArgs { KeepLocal = false, Force = false });
-                            case SvnStatus.NotVersioned:
-                                logger.WriteLine("Commit: Adding file {0} due to status = {1}", svnStatusEventArg.FullPath, svnStatusEventArg.LocalNodeStatus);
-                                return client.Add(svnStatusEventArg.FullPath, new SvnAddArgs { AddParents = false, Depth = SvnDepth.Infinity, Force = false });
-                            default:
-                                return true;
-                        }
-                    })
-                    .Aggregate(true, (state, val) => state &= val);
-                }
-                else
-                    overallStatus = false;
+                return false;
             }
 
+            var overallStatus = true;
+            foreach (var line in stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (line.Length < 8)
+                {
+                    continue;
+                }
+
+                var status = line[0];
+                var path = line.Substring(7).Trim();
+                if (string.IsNullOrEmpty(path))
+                {
+                    continue;
+                }
+
+                if (status == '!')
+                {
+                    logger.WriteLine("Commit: Deleting file {0} due to status = missing", path);
+                    overallStatus &= ExecuteUnless(
+                        GetStartInfo("delete --force -- " + Quote(path, shellQuoting)), null);
+                }
+                else if (status == '?')
+                {
+                    logger.WriteLine("Commit: Adding file {0} due to status = unversioned", path);
+                    overallStatus &= ExecuteUnless(
+                        GetStartInfo("add --force --depth infinity -- " + Quote(path, shellQuoting)), null);
+                }
+            }
             return overallStatus;
         }
 
         public void Remove(string path, bool recursive)
         {
-            /*
-            SvnExec("rm " + (recursive ? "-r " : "") + "-- " + Quote(path));
-            */
-            using (var client = new SvnClient())
-            {
-                SvnUI.Bind(client, parentWindow);
-                var result = client.Delete(path, new SvnDeleteArgs { Force = true, KeepLocal = false });
-            }
+            var args = "delete --force" + (recursive ? " --depth infinity" : "") +
+                " -- " + Quote(path, shellQuoting);
+            ExecuteUnless(GetStartInfo(args), null);
         }
 
         public void Move(string sourcePath, string destPath)
         {
-            /*
-            SvnExec("mv -- " + Quote(sourcePath) + " " + Quote(destPath));
-            */
-            using (var client = new SvnClient())
+            var args = "move --force --parents -- " +
+                Quote(sourcePath, shellQuoting) + " " + Quote(destPath, shellQuoting);
+            ExecuteUnless(GetStartInfo(args), null);
+        }
+
+        public bool Commit(string authorName, string authorEmail, string comment, DateTime localTime)
+        {
+            if (string.IsNullOrEmpty(authorName))
             {
-                SvnUI.Bind(client, parentWindow);
-                var result = client.Move(sourcePath, destPath, new SvnMoveArgs { AllowMixedRevisions = false, AlwaysMoveAsChild = false, CreateParents = true, Force = true, MetaDataOnly = false });
+                return false;
+            }
+
+            TempFile commentFile;
+            var args = "commit";
+            AddComment(comment, ref args, out commentFile);
+            args += RevisionProperties(authorName, localTime);
+            args += " -- " + Quote(CommitTarget, shellQuoting);
+
+            using (commentFile)
+            {
+                string stdout, stderr;
+                var startInfo = GetStartInfo(args);
+                var exitCode = Execute(startInfo, out stdout, out stderr);
+                if (exitCode != 0)
+                {
+                    FailExitCode(startInfo.FileName, startInfo.Arguments, stdout, stderr, exitCode);
+                }
+
+                if (!Regex.IsMatch(stdout, @"Committed revision\s+\d+\.", RegexOptions.IgnoreCase))
+                {
+                    logger.WriteLine("SVN commit produced no revision; nothing was committed");
+                    return false;
+                }
+            }
+
+            return Update(workingCopyPath);
+        }
+
+        public bool Update(string path)
+        {
+            var startInfo = GetStartInfo("update -- " + Quote(path, shellQuoting));
+            return ExecuteUnless(startInfo, null);
+        }
+
+        public void VssLabel(string name, string taggerName, string taggerEmail, string comment, DateTime localTime, string taggedPath)
+        {
+            var codeBasePath = useSvnStandardDirStructure ? trunkPath : workingCopyPath;
+            var relativePath = taggedPath.StartsWith(codeBasePath, StringComparison.OrdinalIgnoreCase)
+                ? taggedPath.Substring(codeBasePath.Length)
+                : null;
+
+            string sourceUrl;
+            string codeBaseUrl;
+            string labelBaseUrl;
+            try
+            {
+                sourceUrl = GetInfo(taggedPath, "url");
+                codeBaseUrl = GetInfo(codeBasePath, "url");
+                labelBaseUrl = GetInfo(labelPath, "url");
+            }
+            catch (Exception)
+            {
+                throw new ArgumentException(string.Format("invalid path {0}", taggedPath));
+            }
+
+            if (relativePath == null)
+            {
+                throw new ArgumentException(string.Format("invalid path {0}", taggedPath));
+            }
+
+            var suffixFromUrl = sourceUrl.StartsWith(codeBaseUrl, StringComparison.OrdinalIgnoreCase);
+            var sourceSuffix = suffixFromUrl ? sourceUrl.Substring(codeBaseUrl.Length) : relativePath;
+            var escapedSuffix = suffixFromUrl ? sourceSuffix.Trim('/') : EscapeUrlPath(sourceSuffix);
+            var targetUrl = labelBaseUrl.TrimEnd('/') + "/" + Uri.EscapeDataString(name) +
+                (escapedSuffix.Length > 0 ? "/" + escapedSuffix : "");
+
+            string existingUrl;
+            if (TryGetInfo(targetUrl, "url", out existingUrl))
+            {
+                TempFile deleteCommentFile;
+                var deleteArgs = "delete";
+                AddComment(comment, ref deleteArgs, out deleteCommentFile);
+                deleteArgs += RevisionProperties(taggerName, localTime);
+                deleteArgs += " -- " + Quote(targetUrl, shellQuoting);
+                using (deleteCommentFile)
+                {
+                    ExecuteUnless(GetStartInfo(deleteArgs), null);
+                }
+            }
+
+            TempFile copyCommentFile;
+            var copyArgs = "copy --parents";
+            AddComment(comment, ref copyArgs, out copyCommentFile);
+            copyArgs += RevisionProperties(taggerName, localTime);
+            copyArgs += " " + Quote(sourceUrl, shellQuoting) + " " + Quote(targetUrl, shellQuoting);
+            using (copyCommentFile)
+            {
+                ExecuteUnless(GetStartInfo(copyArgs), null);
+            }
+
+            Update(workingCopyPath);
+        }
+
+        public void Tag(string name, string taggerName, string taggerEmail, string comment, DateTime localTime, string taggedPath)
+        {
+            var workingCopyUrl = GetInfo(workingCopyPath, "url");
+            var sourceUrl = useSvnStandardDirStructure ? GetInfo(trunkPath, "url") : workingCopyUrl;
+            var tagsUrl = useSvnStandardDirStructure ? GetInfo(tagPath, "url") : workingCopyUrl;
+            var tagUrl = tagsUrl.TrimEnd('/') + "/" + Uri.EscapeDataString(name);
+
+            TempFile commentFile;
+            var args = "copy --parents";
+            AddComment(comment, ref args, out commentFile);
+            args += RevisionProperties(taggerName, localTime);
+            args += " " + Quote(sourceUrl, shellQuoting) + " " + Quote(tagUrl, shellQuoting);
+            using (commentFile)
+            {
+                ExecuteUnless(GetStartInfo(args), null);
+            }
+
+            Update(workingCopyPath);
+        }
+
+        public static bool ValidateWorkingCopy(string repositoryPath)
+        {
+            try
+            {
+                string executable, initialArguments;
+                if (!FindSvnExecutable(out executable, out initialArguments))
+                {
+                    return false;
+                }
+
+                var startInfo = CreateStartInfo(executable, initialArguments, repositoryPath,
+                    "info --show-item url -- " + Quote(repositoryPath, false));
+                string stdout, stderr;
+                return RunProcess(startInfo, out stdout, out stderr) == 0;
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 
-        class TempFile : IDisposable
+        private string CommitTarget
+        {
+            get { return useSvnStandardDirStructure ? trunkPath : workingCopyPath; }
+        }
+
+        private string GetInfo(string target, string item)
+        {
+            string value;
+            if (!TryGetInfo(target, item, out value))
+            {
+                var args = "info --show-item " + item + " -- " + Quote(target, shellQuoting);
+                var startInfo = GetStartInfo(args);
+                string stdout, stderr;
+                var exitCode = Execute(startInfo, out stdout, out stderr);
+                FailExitCode(startInfo.FileName, startInfo.Arguments, stdout, stderr, exitCode);
+            }
+            return value;
+        }
+
+        private bool TryGetInfo(string target, string item, out string value)
+        {
+            value = null;
+            var args = "info --show-item " + item + " -- " + Quote(target, shellQuoting);
+            var startInfo = GetStartInfo(args);
+            string stdout, stderr;
+            try
+            {
+                if (Execute(startInfo, out stdout, out stderr) != 0)
+                {
+                    return false;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+            value = stdout.Trim();
+            return value.Length > 0;
+        }
+
+        private static string EscapeUrlPath(string path)
+        {
+            return string.Join("/", path.Replace('\\', '/')
+                .Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(Uri.EscapeDataString));
+        }
+
+        private string RevisionProperties(string authorName, DateTime localTime)
+        {
+            return " --with-revprop " + Quote("svn:author=" + authorName, shellQuoting) +
+                " --with-revprop " + Quote("svn:date=" + FormatSvnDate(localTime), shellQuoting);
+        }
+
+        private static string FormatSvnDate(DateTime localTime)
+        {
+            return TimeZoneInfo.ConvertTimeToUtc(localTime)
+                .ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
+        }
+
+        private void AddComment(string comment, ref string args, out TempFile tempFile)
+        {
+            tempFile = null;
+            if (string.IsNullOrEmpty(comment))
+            {
+                args += " -m \"\"";
+            }
+            else
+            {
+                tempFile = new TempFile();
+                tempFile.Write(comment, new UTF8Encoding(false));
+                args += " -F " + Quote(tempFile.Name, shellQuoting);
+            }
+        }
+
+        private sealed class TempFile : IDisposable
         {
             private readonly string name;
             private readonly FileStream fileStream;
@@ -229,13 +386,9 @@ namespace Hpdi.Vss2Svn
                 get { return name; }
             }
 
-            public TempFile() : this(null)
+            public TempFile()
             {
-            }
-
-            public TempFile(string directory)
-            {
-                name = directory == null ? Path.GetTempFileName() : Path.Combine(directory, Path.GetRandomFileName());
+                name = Path.GetTempFileName();
                 fileStream = new FileStream(name, FileMode.Truncate, FileAccess.Write, FileShare.Read);
             }
 
@@ -259,266 +412,23 @@ namespace Hpdi.Vss2Svn
             }
         }
 
-        private void AddComment(string comment, ref string args, out TempFile tempFile)
-        {
-            tempFile = null;
-            /*
-            tempFile = null;
-            if (string.IsNullOrEmpty(comment))
-            {
-                args += " --allow-empty-message --no-edit -m \"\"";
-            }
-            else
-            {
-                // need to use a temporary file to specify the comment when not
-                // using the system default code page or it contains newlines
-                if (commitEncoding.CodePage != Encoding.Default.CodePage || comment.IndexOf('\n') >= 0)
-                {
-                    logger.WriteLine("Generating temp file for comment: {0}", comment);
-                    tempFile = new TempFile(tempDirectory);
-                    tempFile.Write(comment, commitEncoding);
-
-                    // temporary path might contain spaces (e.g. "Documents and Settings")
-                    args += " -F " + Quote(tempFile.Name);
-                }
-                else
-                {
-                    args += " -m " + Quote(comment);
-                }
-            }
-            */
-        }
-
-        public bool Commit(string authorName, string authorEmail, string comment, DateTime localTime)
-        {
-            /*
-            TempFile commentFile;
-
-            var args = "commit";
-            AddComment(comment, ref args, out commentFile);
-
-            using (commentFile)
-            {
-                var startInfo = GetStartInfo(args);
-                startInfo.EnvironmentVariables["GIT_AUTHOR_NAME"] = authorName;
-                startInfo.EnvironmentVariables["GIT_AUTHOR_EMAIL"] = authorEmail;
-                startInfo.EnvironmentVariables["GIT_AUTHOR_DATE"] = GetUtcTimeString(localTime);
-
-                // also setting the committer is supposedly useful for converting to Mercurial
-                startInfo.EnvironmentVariables["GIT_COMMITTER_NAME"] = authorName;
-                startInfo.EnvironmentVariables["GIT_COMMITTER_EMAIL"] = authorEmail;
-                startInfo.EnvironmentVariables["GIT_COMMITTER_DATE"] = GetUtcTimeString(localTime);
-
-                // ignore empty commits, since they are non-trivial to detect
-                // (e.g. when renaming a directory)
-                return ExecuteUnless(startInfo, "nothing to commit");
-            }
-            */
-            if (string.IsNullOrEmpty(authorName))
-            {
-                return false;
-            }
-            using (var client = new SvnClient())
-            {
-                SvnUI.Bind(client, parentWindow);
-                var svnCommitArgs = new SvnCommitArgs { LogMessage = comment };
-
-                var svnCommitResult = (SvnCommitResult)null;
-                var result = client.Commit(useSvnStandardDirStructure ? trunkPath : workingCopyPath, svnCommitArgs, out svnCommitResult);
-                // commit without files results in result=true and svnCommitResult=null
-                if (svnCommitResult != null)
-                {
-                    if (result)
-                    {
-
-                        var workingCopyUri = client.GetUriFromWorkingCopy(useSvnStandardDirStructure ? trunkPath : workingCopyPath);
-
-                        result &= client.SetRevisionProperty(svnCommitResult.RepositoryRoot, new SvnRevision(svnCommitResult.Revision), SvnPropertyNames.SvnAuthor, authorName);
-                        result &= client.SetRevisionProperty(svnCommitResult.RepositoryRoot, new SvnRevision(svnCommitResult.Revision), SvnPropertyNames.SvnDate, SvnPropertyNames.FormatDate(localTime));
-
-                        result &= client.Update(workingCopyPath, new SvnUpdateArgs { AddsAsModifications = false, AllowObstructions = false, Depth = SvnDepth.Infinity, IgnoreExternals = true, KeepDepth = true, Revision = SvnRevision.Head, UpdateParents = false });
-                    }
-                    else
-                    {
-                        MessageBox.Show(string.Format("{0} Error Code: {1}{2}", svnCommitResult.PostCommitError, "", Environment.NewLine), "SVN Commit Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
-                }
-                return result;
-            }
-            return false;
-        }
-
-        public bool Update(string path)
-        {
-            using (var client = new SvnClient())
-            {
-                SvnUI.Bind(client, parentWindow);
-                return client.Update(path, new SvnUpdateArgs { AddsAsModifications = false, AllowObstructions = false, Depth = SvnDepth.Infinity, IgnoreExternals = true, KeepDepth = true, Revision = SvnRevision.Head, UpdateParents = false });
-            }
-
-            return false;
-        }
-
-        public void VssLabel(string name, string taggerName, string taggerEmail, string comment, DateTime localTime, string taggedPath)
-        {
-            using (var client = new SvnClient())
-            {
-                SvnUI.Bind(client, parentWindow);
-
-                var codeBasePath = useSvnStandardDirStructure ? this.trunkPath : workingCopyPath;
-                var relativePath = taggedPath.StartsWith(codeBasePath) ? taggedPath.Substring(codeBasePath.Length) : null;
-                if (relativePath == null || client.GetUriFromWorkingCopy(taggedPath) == null)
-                    throw new ArgumentException(string.Format("invalid path {0}", taggedPath));
-
-                var fullLabelPath = Path.Combine(labelPath, name + relativePath);
-
-                Uri repositoryRootUri = client.GetUriFromWorkingCopy(workingCopyPath);
-
-                var codeBaseUri = client.GetUriFromWorkingCopy(codeBasePath);
-                var labelBaseUri = client.GetUriFromWorkingCopy(labelPath);
-
-                var relativeSourceUri = new Uri(taggedPath.Substring(workingCopyPath.Length), UriKind.Relative);
-                relativeSourceUri = repositoryRootUri.MakeRelativeUri(new Uri(repositoryRootUri, relativeSourceUri));
-
-                var relativeLabelUri = new Uri(fullLabelPath.Substring(workingCopyPath.Length), UriKind.Relative);
-                relativeLabelUri = repositoryRootUri.MakeRelativeUri(new Uri(repositoryRootUri, relativeLabelUri));
-
-                var sourceUri = client.GetUriFromWorkingCopy(taggedPath);
-                var labelUri = new Uri(labelBaseUri, name + "/" + sourceUri.ToString().Substring(codeBaseUri.ToString().Length));
-
-                var fullLabelPathExists = client.GetUriFromWorkingCopy(fullLabelPath) != null;
-
-                // check intermediate parents
-                var intermediateParentNames = labelUri.ToString().Substring(labelBaseUri.ToString().Length).Split(new char[] { '/' }, StringSplitOptions.RemoveEmptyEntries).Reverse().Skip(1).Reverse();
-                var intermediateParentRelativeUriToCreate = new List<string>();
-                {
-                    var intermediatePath = labelPath;
-                    var intermediateUriPath = repositoryRootUri.MakeRelativeUri(labelBaseUri).ToString();
-                    foreach (var parent in intermediateParentNames)
-                    {
-                        intermediatePath = Path.Combine(intermediatePath, parent);
-                        intermediateUriPath += parent + "/";
-                        if (client.GetUriFromWorkingCopy(intermediatePath) == null)
-                            intermediateParentRelativeUriToCreate.Add(intermediateUriPath.Substring(0, intermediateUriPath.Length - 1));
-                    }
-                }
-
-
-                // perform svn copy or svn delete + svn copy if necessary
-                var result = true;
-                var svnCommitResult = (SvnCommitResult)null;
-
-                client.RepositoryOperation(repositoryRootUri, new SvnRepositoryOperationArgs { LogMessage = comment }, delegate (SvnMultiCommandClient muccClient)
-                {
-                    // if label path already exists, delete first
-                    if (fullLabelPathExists)
-                        result &= muccClient.Delete(Uri.UnescapeDataString(relativeLabelUri.ToString()));
-
-                    // create intermediate parents if necessary
-                    foreach (var parentRelativeUri in intermediateParentRelativeUriToCreate)
-                        result &= muccClient.CreateDirectory(Uri.UnescapeDataString(parentRelativeUri));
-
-                    result &= muccClient.Copy(Uri.UnescapeDataString(relativeSourceUri.ToString()), Uri.UnescapeDataString(relativeLabelUri.ToString()));
-
-
-                }, out svnCommitResult);
-
-                if (result)
-                {
-                    result &= client.SetRevisionProperty(svnCommitResult.RepositoryRoot, new SvnRevision(svnCommitResult.Revision), SvnPropertyNames.SvnAuthor, taggerName);
-                    result &= client.SetRevisionProperty(svnCommitResult.RepositoryRoot, new SvnRevision(svnCommitResult.Revision), SvnPropertyNames.SvnDate, SvnPropertyNames.FormatDate(localTime));
-                }
-
-                result &= client.Update(workingCopyPath, new SvnUpdateArgs { AddsAsModifications = false, AllowObstructions = false, Depth = SvnDepth.Infinity, IgnoreExternals = true, KeepDepth = true, Revision = SvnRevision.Head, UpdateParents = false });
-
-            }
-        }
-
-        public void Tag(string name, string taggerName, string taggerEmail, string comment, DateTime localTime, string taggedPath)
-        {
-            /*
-            TempFile commentFile;
-
-            var args = "tag";
-            AddComment(comment, ref args, out commentFile);
-
-            // tag names are not quoted because they cannot contain whitespace or quotes
-            args += " -- " + name;
-
-            using (commentFile)
-            {
-                var startInfo = GetStartInfo(args);
-                startInfo.EnvironmentVariables["GIT_COMMITTER_NAME"] = taggerName;
-                startInfo.EnvironmentVariables["GIT_COMMITTER_EMAIL"] = taggerEmail;
-                startInfo.EnvironmentVariables["GIT_COMMITTER_DATE"] = GetUtcTimeString(localTime);
-
-                ExecuteUnless(startInfo, null);
-            }
-            */
-            using (var client = new SvnClient())
-            {
-                SvnUI.Bind(client, parentWindow);
-                var svnCopyArgs = new SvnCopyArgs { LogMessage = comment, CreateParents = true, AlwaysCopyAsChild = false };
-
-                var workingCopyUri = client.GetUriFromWorkingCopy(workingCopyPath);
-                var tagsUri = client.GetUriFromWorkingCopy(tagPath);
-                var sourceUri = useSvnStandardDirStructure ? client.GetUriFromWorkingCopy(trunkPath) : workingCopyUri;
-                var tagUri = new Uri(useSvnStandardDirStructure ? tagsUri : workingCopyUri, name);
-
-                var svnCommitResult = (SvnCommitResult)null;
-                var result = client.RemoteCopy(sourceUri, tagUri, svnCopyArgs, out svnCommitResult);
-                if (result)
-                {
-                    result &= client.SetRevisionProperty(svnCommitResult.RepositoryRoot, new SvnRevision(svnCommitResult.Revision), SvnPropertyNames.SvnAuthor, taggerName);
-                    result &= client.SetRevisionProperty(svnCommitResult.RepositoryRoot, new SvnRevision(svnCommitResult.Revision), SvnPropertyNames.SvnDate, SvnPropertyNames.FormatDate(localTime));
-                }
-                result &= client.Update(workingCopyPath, new SvnUpdateArgs { AddsAsModifications = false, AllowObstructions = false, Depth = SvnDepth.Infinity, IgnoreExternals = true, KeepDepth = true, Revision = SvnRevision.Head, UpdateParents = false });
-            }
-        }
-
-        public static bool ValidateWorkingCopy(string repositoryPath)
-        {
-            using (var client = new SvnClient())
-            {
-                try
-                {
-                    return client.GetUriFromWorkingCopy(repositoryPath) != null;
-                }
-                catch (Exception)
-                {
-                    return false;
-                }
-            }
-        }
-
-        private static string GetUtcTimeString(DateTime localTime)
-        {
-            // convert local time to UTC based on whether DST was in effect at the time
-            var utcTime = TimeZoneInfo.ConvertTimeToUtc(localTime);
-
-            // format time according to ISO 8601 (avoiding locale-dependent month/day names)
-            return utcTime.ToString("yyyy'-'MM'-'dd HH':'mm':'ss +0000");
-        }
-
-        private void SvnExec(string args)
-        {
-            var startInfo = GetStartInfo(args);
-            ExecuteUnless(startInfo, null);
-        }
-
         private ProcessStartInfo GetStartInfo(string args)
         {
-            if (!string.IsNullOrEmpty(svnInitialArguments))
+            return CreateStartInfo(svnExecutable, svnInitialArguments, workingCopyPath, args);
+        }
+
+        private static ProcessStartInfo CreateStartInfo(string executable, string initialArguments, string workingDirectory, string args)
+        {
+            if (!string.IsNullOrEmpty(initialArguments))
             {
-                args = svnInitialArguments + " " + args;
+                args = initialArguments + " " + args;
             }
 
-            var startInfo = new ProcessStartInfo(svnExecutable, args);
+            var startInfo = new ProcessStartInfo(executable, args);
             startInfo.UseShellExecute = false;
-            startInfo.RedirectStandardInput = true;
             startInfo.RedirectStandardOutput = true;
             startInfo.RedirectStandardError = true;
-            startInfo.WorkingDirectory = workingCopyPath;
+            startInfo.WorkingDirectory = workingDirectory;
             startInfo.CreateNoWindow = true;
             return startInfo;
         }
@@ -549,78 +459,19 @@ namespace Hpdi.Vss2Svn
         private int Execute(ProcessStartInfo startInfo, out string stdout, out string stderr)
         {
             logger.WriteLine("Executing: {0} {1}", startInfo.FileName, startInfo.Arguments);
-            stdout = "simulated okay";
-            stderr = "";
-            return 0;
-
-
             stopwatch.Start();
             try
             {
-                using (var process = Process.Start(startInfo))
+                var exitCode = RunProcess(startInfo, out stdout, out stderr);
+                foreach (var line in stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
-                    process.StandardInput.Close();
-                    var stdoutReader = new AsyncLineReader(process.StandardOutput.BaseStream);
-                    var stderrReader = new AsyncLineReader(process.StandardError.BaseStream);
-
-                    var activityEvent = new ManualResetEvent(false);
-                    EventHandler activityHandler = delegate { activityEvent.Set(); };
-                    process.Exited += activityHandler;
-                    stdoutReader.DataReceived += activityHandler;
-                    stderrReader.DataReceived += activityHandler;
-
-                    var stdoutBuffer = new StringBuilder();
-                    var stderrBuffer = new StringBuilder();
-                    while (true)
-                    {
-                        activityEvent.Reset();
-
-                        while (true)
-                        {
-                            string line = stdoutReader.ReadLine();
-                            if (line != null)
-                            {
-                                line = line.TrimEnd();
-                                if (stdoutBuffer.Length > 0)
-                                {
-                                    stdoutBuffer.AppendLine();
-                                }
-                                stdoutBuffer.Append(line);
-                                logger.Write('>');
-                            }
-                            else
-                            {
-                                line = stderrReader.ReadLine();
-                                if (line != null)
-                                {
-                                    line = line.TrimEnd();
-                                    if (stderrBuffer.Length > 0)
-                                    {
-                                        stderrBuffer.AppendLine();
-                                    }
-                                    stderrBuffer.Append(line);
-                                    logger.Write('!');
-                                }
-                                else
-                                {
-                                    break;
-                                }
-                            }
-                            logger.WriteLine(line);
-                        }
-
-                        if (process.HasExited)
-                        {
-                            break;
-                        }
-
-                        activityEvent.WaitOne(1000);
-                    }
-
-                    stdout = stdoutBuffer.ToString();
-                    stderr = stderrBuffer.ToString();
-                    return process.ExitCode;
+                    logger.WriteLine("> {0}", line);
                 }
+                foreach (var line in stderr.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    logger.WriteLine("! {0}", line);
+                }
+                return exitCode;
             }
             catch (FileNotFoundException e)
             {
@@ -638,9 +489,48 @@ namespace Hpdi.Vss2Svn
             }
         }
 
-        private bool FindInPathVar(string filename, out string foundPath)
+        private static int RunProcess(ProcessStartInfo startInfo, out string stdout, out string stderr)
         {
-            string path = Environment.GetEnvironmentVariable("PATH");
+            using (var process = Process.Start(startInfo))
+            {
+                if (process == null)
+                {
+                    throw new ProcessException("Unable to start process.",
+                        null, startInfo.FileName, startInfo.Arguments);
+                }
+
+                var stdoutTask = process.StandardOutput.ReadToEndAsync();
+                var stderrTask = process.StandardError.ReadToEndAsync();
+                process.WaitForExit();
+                stdout = stdoutTask.GetAwaiter().GetResult();
+                stderr = stderrTask.GetAwaiter().GetResult();
+                return process.ExitCode;
+            }
+        }
+
+        private static bool FindSvnExecutable(out string executable, out string initialArguments)
+        {
+            string foundPath;
+            if (FindInPathVar("svn.exe", out foundPath) || FindInPathVar("svn", out foundPath))
+            {
+                executable = foundPath;
+                initialArguments = null;
+                return true;
+            }
+            if (FindInPathVar("svn.cmd", out foundPath))
+            {
+                executable = "cmd.exe";
+                initialArguments = "/c svn";
+                return true;
+            }
+            executable = null;
+            initialArguments = null;
+            return false;
+        }
+
+        private static bool FindInPathVar(string filename, out string foundPath)
+        {
+            var path = Environment.GetEnvironmentVariable("PATH");
             if (!string.IsNullOrEmpty(path))
             {
                 return FindInPaths(filename, path.Split(Path.PathSeparator), out foundPath);
@@ -649,11 +539,11 @@ namespace Hpdi.Vss2Svn
             return false;
         }
 
-        private bool FindInPaths(string filename, IEnumerable<string> searchPaths, out string foundPath)
+        private static bool FindInPaths(string filename, IEnumerable<string> searchPaths, out string foundPath)
         {
-            foreach (string searchPath in searchPaths)
+            foreach (var searchPath in searchPaths)
             {
-                string path = Path.Combine(searchPath, filename);
+                var path = Path.Combine(searchPath, filename);
                 if (File.Exists(path))
                 {
                     foundPath = path;
@@ -664,28 +554,7 @@ namespace Hpdi.Vss2Svn
             return false;
         }
 
-        private const char QuoteChar = '"';
-        private const char EscapeChar = '\\';
-
-        /// <summary>
-        /// Puts quotes around a command-line argument if it includes whitespace
-        /// or quotes.
-        /// </summary>
-        /// <remarks>
-        /// There are two things going on in this method: quoting and escaping.
-        /// Quoting puts the entire string in quotes, whereas escaping is per-
-        /// character. Quoting happens only if necessary, when whitespace or a
-        /// quote is encountered somewhere in the string, and escaping happens
-        /// only within quoting. Spaces don't need escaping, since that's what
-        /// the quotes are for. Slashes don't need escaping because apparently a
-        /// backslash is only interpreted as an escape when it precedes a quote.
-        /// Otherwise both slash and backslash are just interpreted as directory
-        /// separators.
-        /// </remarks>
-        /// <param name="arg">A command-line argument to quote.</param>
-        /// <returns>The given argument, possibly in quotes, with internal
-        /// quotes escaped with backslashes.</returns>
-        private string Quote(string arg)
+        private static string Quote(string arg, bool shellQuoting)
         {
             if (string.IsNullOrEmpty(arg))
             {
@@ -693,43 +562,36 @@ namespace Hpdi.Vss2Svn
             }
 
             StringBuilder buf = null;
-            for (int i = 0; i < arg.Length; ++i)
+            for (var i = 0; i < arg.Length; ++i)
             {
-                char c = arg[i];
-                if (buf == null && NeedsQuoting(c))
+                var c = arg[i];
+                if (buf == null && NeedsQuoting(c, shellQuoting))
                 {
                     buf = new StringBuilder(arg.Length + 2);
-                    buf.Append(QuoteChar);
+                    buf.Append('"');
                     buf.Append(arg, 0, i);
                 }
                 if (buf != null)
                 {
-                    if (c == QuoteChar)
+                    if (c == '"')
                     {
-                        buf.Append(EscapeChar);
+                        buf.Append('\\');
                     }
                     buf.Append(c);
                 }
             }
             if (buf != null)
             {
-                buf.Append(QuoteChar);
+                buf.Append('"');
                 return buf.ToString();
             }
             return arg;
         }
 
-        private bool NeedsQuoting(char c)
+        private static bool NeedsQuoting(char c, bool shellQuoting)
         {
-            return char.IsWhiteSpace(c) || c == QuoteChar ||
+            return char.IsWhiteSpace(c) || c == '"' ||
                 (shellQuoting && (c == '&' || c == '|' || c == '<' || c == '>' || c == '^' || c == '%'));
-        }
-
-        private string Transcode(string source, Encoding sourceEncoding, Encoding targetEncoding)
-        {
-            var nativeBytes = sourceEncoding.GetBytes(source);
-            var targetBytes = Encoding.Convert(sourceEncoding, targetEncoding, nativeBytes);
-            return targetEncoding.GetString(targetBytes);
         }
     }
 }
